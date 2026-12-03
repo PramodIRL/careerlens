@@ -152,19 +152,99 @@ Optional extras:
 Tests: `make test` (API tests need the Postgres container running). More detail,
 including troubleshooting: [docs/developer-guide.md](docs/developer-guide.md).
 
-## Results
+## Semantic retrieval layer
 
-Semantic retrieval is graded against a **small synthetic benchmark written by the
-developer** (12 job phrases, 56 evidence lines), not real hiring data. Checked-in
-baseline for `all-MiniLM-L6-v2` (`apps/api/app/evaluation/baseline.json`):
+Keyword matching misses evidence that says the same thing in different words: a
+job asks for "container orchestration", and the resume says "deployed services on
+Kubernetes". The semantic layer finds that evidence by **meaning**, then shows it
+next to the job so a person can read it.
 
-| Metric | @3 | @5 |
+### How it works
+
+1. **Embed ahead of time.** `make embeddings-backfill` turns each piece of skill
+   evidence and each saved job description into a 384-number vector with
+   `all-MiniLM-L6-v2` (fastembed, running locally). Job descriptions are split into
+   chunks of at most 1,000 characters. Vectors are stored in PostgreSQL with
+   pgvector (`apps/api/app/embeddings/store.py`). A SHA-256 hash of the text is
+   stored too, so rerunning the script skips anything unchanged.
+2. **One query per job.** The job's chunk vectors are averaged into a single query
+   vector (`semantic_fit.py`). No model runs while a user waits: the request only
+   reads stored vectors.
+3. **Nearest evidence.** pgvector's cosine distance (`<=>`) ranks the user's
+   evidence, closest first; similarity = 1 − distance (`retrieval.py`). Every query
+   filters by **user** (no one sees another user's evidence) and by **model** (vectors
+   from two models can't be compared).
+4. **Keep the top 5 above a floor.** Evidence with similarity below **0.20** is
+   dropped. The average similarity of what's left, mapped from 0.20–0.60 onto 0–20,
+   gives a coarse band: strong, moderate, weak or none.
+5. **Show it, separately.** `GET /api/v1/saved-jobs/{id}/semantic` returns the band
+   and the evidence excerpts. It is a separate endpoint from the match score.
+
+**The rule that keeps it safe: semantic results never decide a skill.** The match
+score (`skill_match_v1`) and the gap analysis come only from deterministic skill
+matching. The semantic result type has no skill id and no "satisfied" field, so
+code cannot use a semantic hit to mark a requirement as met, and the score is the
+same whether or not the semantic layer runs.
+
+### How it's measured
+
+`apps/api/app/evaluation/` holds a benchmark: 12 job phrases, each with its own pool
+of evidence lines (56 in total). Each line has one of four labels:
+
+| Label | Example of the idea | Counts as relevant? |
 |---|---|---|
-| NDCG | 0.92 | 0.97 |
-| Precision | 0.75 | 0.52 (best possible: 0.52) |
-| Recall | 0.90 | 1.00 |
+| Relevant paraphrase | Relevant, but shares **no** key word with the job phrase (what semantic search is for) | Yes |
+| Relevant lexical | Relevant **and** shares words with it (keyword search would find it too) | Yes |
+| Lexical distractor | Shares words but means something else ("pet python", "shipping containers") | No |
+| Unrelated | Neither | No |
 
-`make evaluate-check` fails if a change drops any of these by more than 0.02.
+Results for `all-MiniLM-L6-v2`. Rerunning `make evaluate-retrieval` reproduces the
+checked-in baseline (`baseline.json`) exactly:
+
+| Metric | Top 3 | Top 5 | What it means |
+|---|---|---|---|
+| NDCG | 0.923 | **0.972** | Relevant lines are ranked near the top (1.0 = perfect order). |
+| Recall | 0.896 | **1.000** | Share of all relevant lines that appear in the top K. At 5, every relevant line in every case shows up. |
+| Precision | 0.750 | 0.517 | Share of the top K that is relevant. At 5 this is the **best possible**: cases have only 2–4 relevant lines, so 5 slots can't all be relevant. |
+| Coverage | 12/12 | 12/12 | Cases where something clears the 0.20 floor. |
+
+**Where the 0.20 floor sits.** Similarity scores by label, from the same run:
+
+| Label | Lines | Lowest | Median | Highest | Above 0.20 |
+|---|---|---|---|---|---|
+| Relevant paraphrase | 19 | 0.232 | 0.358 | 0.613 | 19 / 19 |
+| Relevant lexical | 12 | 0.381 | 0.663 | 0.825 | 12 / 12 |
+| Lexical distractor | 11 | 0.151 | 0.307 | 0.529 | 9 / 11 |
+| Unrelated | 14 | −0.054 | 0.033 | 0.186 | 0 / 14 |
+
+The floor keeps every relevant line and drops every unrelated one. It **cannot**
+remove lexical distractors (9 of 11 pass), because they score in the same range as
+real paraphrases. Ranking does the work instead: distractors usually sit below the
+relevant lines, which is why NDCG@5 is 0.97 and not 1.0. Three top-5 slots across
+the 12 cases are lost to near-duplicate evidence (the same project described
+twice).
+
+**Guarding against regressions.** `make evaluate-check` reruns the benchmark and
+fails if precision, recall or NDCG drops by more than 0.02, or if coverage drops at
+all. CI has no model weights, so it checks the other half: the dataset fingerprint,
+model name and thresholds in `baseline.json` must match the code.
+
+**What these numbers are not.** The benchmark is small, synthetic and written by
+the developer, so the job phrases and the evidence were chosen together. It shows
+the layer behaves as intended (no flipped distance sign, a floor that admits the
+right things); it is not proof of hiring accuracy. The 0.20 and 0.60 thresholds
+were first set from a 7-sentence sample and then checked against this benchmark.
+
+```bash
+make evaluate-retrieval   # full report (needs the ~90 MB model download)
+make evaluate-check       # compare with the baseline; exits 1 on a regression
+```
+
+**In the app.** **Dashboard → Semantic retrieval** shows these results. The page
+reads them from `GET /api/v1/evaluation/retrieval`, which serves the checked-in
+`baseline.json`, so the app always shows what `make evaluate-check` guards.
+
+![The Semantic retrieval view: how it works, the benchmark metrics, the similarity range of each label around the 0.20 floor, and NDCG@5 for each case](docs/screenshots/semantic-retrieval.png)
 
 ## Limitations and what's next
 
@@ -173,6 +253,9 @@ baseline for `all-MiniLM-L6-v2` (`apps/api/app/evaluation/baseline.json`):
 | Skills are found by matching a curated list, so a skill outside the list is not detected (users can still add one by hand). | Grow the list, and use skills that users add by hand to suggest new entries. |
 | Requirement detection reads each clause on its own, so a list like "Required: Python, SQL" is read as just *mentioned*, while "Python is required." is *required*. | Handle list-style requirement headings. |
 | The semantic benchmark is small and synthetic. | Build an evaluation set from real, anonymised postings. |
+| New evidence is only embedded when `make embeddings-backfill` runs, not on upload. | Call the embedding step from the resume and GitHub import workers. |
+| One averaged query vector per job: a posting that covers several unrelated topics averages into a point that represents none of them well. | Search per chunk and show which part of the job each hit matches. |
+| A score threshold cannot filter out lexical distractors (9 of 11 pass the floor). | Add a re-ranking step, for example a cross-encoder, on the top results. |
 | Without Ollama, explanations and roadmap steps use simple template wording (the screenshot above shows it). | Tune prompts for the local model so fewer answers are rejected by the checker. |
 | The assistant and tailor need the user's own OpenRouter key, and send resume text to that provider. | Offer a local-model option for these too. |
 | Resume tailor exports Markdown only. | Add PDF export. |

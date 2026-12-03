@@ -27,6 +27,7 @@ from app.evaluation.policy import (
 )
 from app.evaluation.report import (
     EvaluationReport,
+    LabelSimilarity,
     MetricSet,
     current_config,
     dataset_fingerprint,
@@ -51,6 +52,10 @@ def _report(**overrides: object) -> EvaluationReport:
         },
         duplicate_slots_lost=3,
         per_case_ndcg_at_5={"query a": 1.0, "query b": 0.94},
+        similarity_by_label={
+            "relevant_paraphrase": LabelSimilarity(3, 0.23, 0.36, 0.61, 3),
+            "unrelated": LabelSimilarity(2, -0.05, 0.03, 0.19, 0),
+        },
     )
     return replace(base, **overrides)  # type: ignore[arg-type]
 
@@ -206,6 +211,25 @@ def test_the_committed_baseline_still_holds_the_5_3_measurements() -> None:
     assert baseline.metrics[5].recall == pytest.approx(1.0)
     assert baseline.metrics[5].precision == baseline.metrics[5].precision_ceiling
     assert baseline.duplicate_slots_lost == 3
+
+
+def test_the_committed_baseline_explains_where_the_floor_sits() -> None:
+    """The per-label numbers the app and README show. FLOOR keeps every
+    relevant line and drops every unrelated one; it cannot remove
+    lexical distractors, which is why ranking matters."""
+    baseline = from_json(BASELINE_PATH.read_text())
+    labels = baseline.similarity_by_label
+
+    assert sum(stats.count for stats in labels.values()) == baseline.item_count
+    for relevant in ("relevant_paraphrase", "relevant_lexical"):
+        assert labels[relevant].admitted_at_floor == labels[relevant].count
+        assert labels[relevant].minimum >= SIMILARITY_FLOOR
+    assert labels["unrelated"].admitted_at_floor == 0
+    assert labels["unrelated"].maximum < SIMILARITY_FLOOR
+    assert (labels["lexical_distractor"].admitted_at_floor, labels["lexical_distractor"].count) == (
+        9,
+        11,
+    )
 
 
 def test_the_policy_documents_its_own_blind_spot() -> None:

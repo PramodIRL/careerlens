@@ -42,5 +42,35 @@
     "Strong Python programming skills required": 0.9197,
     "Version control and code review practices": 1.0
   },
-  "schema_version": 1
+  "schema_version": 2,
+  "similarity_by_label": {
+    "lexical_distractor": {
+      "admitted_at_floor": 9,
+      "count": 11,
+      "maximum": 0.5288,
+      "median": 0.307,
+      "minimum": 0.1507
+    },
+    "relevant_lexical": {
+      "admitted_at_floor": 12,
+      "count": 12,
+      "maximum": 0.8247,
+      "median": 0.6625,
+      "minimum": 0.3814
+    },
+    "relevant_paraphrase": {
+      "admitted_at_floor": 19,
+      "count": 19,
+      "maximum": 0.6133,
+      "median": 0.3583,
+      "minimum": 0.2316
+    },
+    "unrelated": {
+      "admitted_at_floor": 0,
+      "count": 14,
+      "maximum": 0.1861,
+      "median": 0.0329,
+      "minimum": -0.0541
+    }
+  }
 }

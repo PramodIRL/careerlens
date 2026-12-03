@@ -14,6 +14,7 @@ import GitHubSection from "./github-section";
 import JobsSection from "./jobs-section";
 import RoadmapSection from "./roadmap-section";
 import ProfileForm from "./profile-form";
+import RetrievalSection from "./retrieval-section";
 import QualificationsSection from "./qualifications-section";
 import ResumeSection from "./resume-section";
 import SkillProfileSection from "./skill-profile-section";
@@ -435,6 +436,12 @@ export default function DashboardPage() {
           {/* Mounted only while open: it lists saved jobs on mount, and
               the page must list them exactly once on load. */}
           {view === "tailor" && <TailorPanel accessToken={accessToken} />}
+        </div>
+
+        <div className={show("retrieval")}>
+          {/* Mounted only while open: static benchmark results that no
+              other view depends on, so the dashboard load skips them. */}
+          {view === "retrieval" && <RetrievalSection />}
         </div>
 
         <div className={show("settings")}>
