@@ -2,6 +2,8 @@
 
 **Turn your resume and GitHub into evidence-backed skills, see exactly how you match a job, and get a plan to close the gaps.**
 
+### ▶ [Try the live demo](https://careerlens-457x.vercel.app)
+
 ![CareerLens dashboard overview with saved jobs, confirmed skills and skills awaiting review](docs/screenshots/overview.png)
 
 *All screenshots use fictional demo data: the sample resume and GitHub account that ship with the repo, and two made-up job postings.*
@@ -175,7 +177,6 @@ baseline for `all-MiniLM-L6-v2` (`apps/api/app/evaluation/baseline.json`):
 | The assistant and tailor need the user's own OpenRouter key, and send resume text to that provider. | Offer a local-model option for these too. |
 | Resume tailor exports Markdown only. | Add PDF export. |
 | The auth rate limit is kept in memory, so it only works with one API process. | Move it to Redis before running several instances. |
-| No hosted demo yet; the CI builds the API image but does not deploy it. | Deploy the web app and API with a demo account. |
 
 ## Project structure
 
