@@ -9,6 +9,7 @@ const JOB_IMPORT_BASE = `${API_BASE}/api/v1/job-imports`;
 const QUALIFICATIONS_BASE = `${API_BASE}/api/v1/qualifications`;
 const GITHUB_CONNECTION_BASE = `${API_BASE}/api/v1/github-connection`;
 const ROADMAP_BASE = `${API_BASE}/api/v1/roadmap`;
+const EVALUATION_BASE = `${API_BASE}/api/v1/evaluation`;
 
 export interface AccessTokenResponse {
   access_token: string;
@@ -984,6 +985,60 @@ export async function getJobSemantic(
     throw new ApiError(response.status, await parseErrorMessage(response));
   }
   return (await response.json()) as JobSemanticResponse;
+}
+
+// --------------------------------------------------------------------
+// Semantic retrieval benchmark results
+//
+// The checked-in baseline (apps/api/app/evaluation/baseline.json), not a
+// live measurement. Synthetic, developer-written cases: it shows the
+// layer behaves as intended, not that it is accurate on real hiring data.
+// No login needed — there is no user data in it.
+// --------------------------------------------------------------------
+
+export interface RetrievalMetrics {
+  k: number;
+  precision: number;
+  /** The best precision this benchmark allows at k. */
+  precision_ceiling: number;
+  recall: number;
+  ndcg: number;
+  coverage: number;
+}
+
+export interface LabelSimilarity {
+  /** "relevant_paraphrase" | "relevant_lexical" | "lexical_distractor" | "unrelated" */
+  label: string;
+  relevant: boolean;
+  count: number;
+  minimum: number;
+  median: number;
+  maximum: number;
+  admitted_at_floor: number;
+}
+
+export interface RetrievalEvaluationResponse {
+  model_identifier: string;
+  dataset_version: string;
+  case_count: number;
+  item_count: number;
+  similarity_floor: number;
+  similarity_ceil: number;
+  top_k: number;
+  regression_tolerance: number;
+  metrics: RetrievalMetrics[];
+  similarity_by_label: LabelSimilarity[];
+  duplicate_slots_lost: number;
+  /** Worst case first. */
+  per_case_ndcg_at_5: { query: string; ndcg_at_5: number }[];
+}
+
+export async function getRetrievalEvaluation(): Promise<RetrievalEvaluationResponse> {
+  const response = await fetch(`${EVALUATION_BASE}/retrieval`);
+  if (!response.ok) {
+    throw new ApiError(response.status, await parseErrorMessage(response));
+  }
+  return (await response.json()) as RetrievalEvaluationResponse;
 }
 
 // --------------------------------------------------------------------

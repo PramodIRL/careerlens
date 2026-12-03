@@ -4,6 +4,7 @@ import {
   FolderGit2,
   LayoutDashboard,
   Route,
+  ScanSearch,
   Settings,
   Sparkles,
   UserRound,
@@ -21,6 +22,7 @@ export type DashboardView =
   | "skills"
   | "assistant"
   | "tailor"
+  | "retrieval"
   | "settings";
 
 export interface ViewConfig {
@@ -88,6 +90,14 @@ export const VIEWS: ViewConfig[] = [
     label: "Resume Tailor",
     description: "Rework your resume for a specific saved job.",
     icon: WandSparkles,
+    group: "ai",
+  },
+  {
+    id: "retrieval",
+    label: "Semantic retrieval",
+    description:
+      "How related evidence is found by meaning, and how it scored on the benchmark.",
+    icon: ScanSearch,
     group: "ai",
   },
   {

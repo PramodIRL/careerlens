@@ -24,10 +24,10 @@ diffs that nobody reads.
 import hashlib
 import json
 from collections.abc import Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from app.embeddings.semantic_fit import SIMILARITY_CEIL, SIMILARITY_FLOOR, TOP_K
-from app.evaluation.dataset import BENCHMARK, DATASET_VERSION, total_items
+from app.evaluation.dataset import BENCHMARK, DATASET_VERSION, Label, total_items
 from app.evaluation.metrics import (
     RankedItem,
     duplicate_crowding_at_k,
@@ -36,9 +36,12 @@ from app.evaluation.metrics import (
     precision_at_k,
     precision_ceiling_at_k,
     recall_at_k,
+    similarity_by_label,
+    summarise,
 )
 
-SCHEMA_VERSION = 1
+# 2 added `similarity_by_label`, so the app can show where FLOOR sits.
+SCHEMA_VERSION = 2
 
 # The two windows the report covers. K=3 is where precision and recall
 # discriminate; K=5 is what the product actually shows.
@@ -63,6 +66,19 @@ class MetricSet:
 
 
 @dataclass(frozen=True)
+class LabelSimilarity:
+    """How similar one label's evidence was to its query, pooled over
+    every case, and how much of it clears FLOOR. The diagnostic behind
+    the threshold: relevant labels should clear it, unrelated should not."""
+
+    count: int
+    minimum: float
+    median: float
+    maximum: float
+    admitted_at_floor: int
+
+
+@dataclass(frozen=True)
 class EvaluationReport:
     model_identifier: str
     dataset_version: str
@@ -76,6 +92,9 @@ class EvaluationReport:
     # NDCG is the per-case metric worth keeping: it is the one that
     # notices a distractor ranked above a genuine paraphrase.
     per_case_ndcg_at_5: dict[str, float]
+    # Keyed by label value. Not compared by the policy: it explains the
+    # threshold rather than measuring ranking quality.
+    similarity_by_label: dict[str, LabelSimilarity] = field(default_factory=dict)
 
 
 def dataset_fingerprint() -> str:
@@ -130,7 +149,26 @@ def build_report(
         per_case_ndcg_at_5={
             query: round(ndcg_at_k(ranked, 5), _ROUND_DIGITS) for query, ranked in ranked_cases
         },
+        similarity_by_label=_similarity_by_label(cases),
     )
+
+
+def _similarity_by_label(cases: list[list[RankedItem]]) -> dict[str, LabelSimilarity]:
+    pooled: dict[Label, list[float]] = {}
+    for ranked in cases:
+        for label, values in similarity_by_label(ranked).items():
+            pooled.setdefault(label, []).extend(values)
+    result: dict[str, LabelSimilarity] = {}
+    for label, values in pooled.items():
+        distribution = summarise(label, values)
+        result[label.value] = LabelSimilarity(
+            count=distribution.count,
+            minimum=round(distribution.minimum, _ROUND_DIGITS),
+            median=round(distribution.median, _ROUND_DIGITS),
+            maximum=round(distribution.maximum, _ROUND_DIGITS),
+            admitted_at_floor=sum(1 for value in values if value >= SIMILARITY_FLOOR),
+        )
+    return result
 
 
 def _mean(values: Iterable[float]) -> float:
@@ -160,6 +198,16 @@ def to_json(report: EvaluationReport) -> str:
         },
         "duplicate_crowding": {"total_slots_lost": report.duplicate_slots_lost},
         "per_case_ndcg_at_5": dict(sorted(report.per_case_ndcg_at_5.items())),
+        "similarity_by_label": {
+            label: {
+                "admitted_at_floor": stats.admitted_at_floor,
+                "count": stats.count,
+                "maximum": stats.maximum,
+                "median": stats.median,
+                "minimum": stats.minimum,
+            }
+            for label, stats in sorted(report.similarity_by_label.items())
+        },
     }
     return json.dumps(payload, indent=2, sort_keys=True) + "\n"
 
@@ -190,4 +238,8 @@ def from_json(text: str) -> EvaluationReport:
         },
         duplicate_slots_lost=payload["duplicate_crowding"]["total_slots_lost"],
         per_case_ndcg_at_5=payload["per_case_ndcg_at_5"],
+        similarity_by_label={
+            label: LabelSimilarity(**stats)
+            for label, stats in payload["similarity_by_label"].items()
+        },
     )

@@ -6,6 +6,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.api.v1.ai import router as ai_router
 from app.api.v1.auth import router as auth_router
 from app.api.v1.candidate_skill import router as candidate_skill_router
+from app.api.v1.evaluation import router as evaluation_router
 from app.api.v1.github_connection import router as github_connection_router
 from app.api.v1.github_ingestion import router as github_ingestion_router
 from app.api.v1.health import router as health_router
@@ -86,3 +87,5 @@ app.include_router(roadmap_router, prefix="/api/v1/roadmap")
 # own OpenRouter key: with no key every route here is a 400 and nothing
 # is called. Read-only over the caller's own rows; nothing is persisted.
 app.include_router(ai_router, prefix="/api/v1/ai")
+# Read-only: the checked-in semantic retrieval benchmark results.
+app.include_router(evaluation_router, prefix="/api/v1/evaluation")
